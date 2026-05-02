@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Music Album Reviews</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+        }
+        .modal-content {
+            background: white;
+            margin: 5% auto;
+            padding: 30px;
+            border-radius: 10px;
+            width: 450px;
+            max-width: 90%;
+        }
+        .modal-content input, .modal-content textarea, .modal-content select {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .modal-content button {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        .error { color: red; margin: 10px 0; }
+        .close { float: right; font-size: 28px; cursor: pointer; }
+
+        .header {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .btn {
+            padding: 10px 20px;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-left: 10px;
+        }
+        .btn-danger { background: #dc3545; }
+
+        .album-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 20px;
+        }
+        .album-card {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            cursor: pointer;
+            transition: transform 0.3s;
+        }
+        .album-card:hover { transform: translateY(-5px); }
+        .album-title { font-size: 20px; font-weight: bold; margin-bottom: 5px; }
+        .album-artist { color: #667eea; margin-bottom: 10px; }
+        .review-item {
+            border-bottom: 1px solid #ddd;
+            padding: 10px;
+            margin: 10px 0;
+        }
+        .favourite-item {
+            background: #f8f9fa;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .delete-fav {
+            background: #dc3545;
+            color: white;
+            border: none;
+            padding: 5px 10px;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div id="loginModal" class="modal">
+            <div class="modal-content">
+                <span class="close" onclick="closeModal('loginModal')">&times;</span>
+                <h2>Вход</h2>
+                <input type="text" id="loginUsername" placeholder="Логин">
+                <input type="password" id="loginPassword" placeholder="Пароль">
+                <div id="loginError" class="error"></div>
+                <button onclick="handleLogin()">Войти</button>
+                <button onclick="showRegister()" style="background:#6c757d">Нет аккаунта? Зарегистрироваться</button>
+            </div>
+        </div>
+
+        <div id="registerModal" class="modal">
+            <div class="modal-content">
+                <span class="close" onclick="closeModal('registerModal')">&times;</span>
+                <h2>Регистрация</h2>
+                <input type="text" id="regLogin" placeholder="Логин">
+                <input type="password" id="regPassword" placeholder="Пароль">
+                <input type="email" id="regEmail" placeholder="Email">
+                <div id="regError" class="error"></div>
+                <button onclick="handleRegister()">Зарегистрироваться</button>
+                <button onclick="showLogin()" style="background:#6c757d">Уже есть аккаунт? Войти</button>
+            </div>
+        </div>
+
+        <div id="favouritesModal" class="modal">
+            <div class="modal-content">
+                <span class="close" onclick="closeModal('favouritesModal')">&times;</span>
+                <h2>❤️ Любимые альбомы</h2>
+                <div id="favouritesList"></div>
+            </div>
+        </div>
+
+        <div id="albumModal" class="modal">
+            <div class="modal-content" style="width: 550px;">
+                <span class="close" onclick="closeModal('albumModal')">&times;</span>
+                <div id="albumDetail"></div>
+            </div>
+        </div>
+
+        <div id="mainPage" style="display: none;">
+            <div class="header">
+                <h1>🎵 Музыкальные альбомы</h1>
+                <div>
+                    <button class="btn" onclick="showFavourites()">❤️ Любимые</button>
+                    <button class="btn btn-danger" onclick="logout()">🚪 Выйти</button>
+                </div>
+            </div>
+            <div class="album-grid" id="albumGrid"></div>
+        </div>
+    </div>
+
+    <script>
+        const GATEWAY_URL = 'http://localhost:8000/graphql';
+        let currentUserLogin = null;
+        let albums = [];
+
+        async function graphqlRequest(query) {
+            try {
+                const response = await fetch(GATEWAY_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ query })
+                });
+                const data = await response.json();
+                if (data.errors) {
+                    console.error('GraphQL Errors:', data.errors);
+                    throw new Error(data.errors[0].message);
+                }
+                return data.data;
+            } catch (error) {
+                console.error('Request failed:', error);
+                throw error;
+            }
+        }
+
+        async function loadAlbums() {
+            const query = `query { getAlbums { id name artist genre year description } }`;
+            const result = await graphqlRequest(query);
+            albums = result.getAlbums || [];
+            displayAlbums();
+        }
+
+        function displayAlbums() {
+            const grid = document.getElementById('albumGrid');
+            if (!albums.length) {
+                grid.innerHTML = '<div style="text-align:center;color:white">Нет альбомов</div>';
+                return;
+            }
+            let html = '';
+            for (let i = 0; i < albums.length; i++) {
+                const album = albums[i];
+                html += `
+                    <div class="album-card" onclick="showAlbum(${album.id})">
+                        <div class="album-title">${escapeHtml(album.name)}</div>
+                        <div class="album-artist">${escapeHtml(album.artist)}</div>
+                        <div class="album-info">${album.genre || ''} ${album.year ? '• ' + album.year : ''}</div>
+                    </div>
+                `;
+            }
+            grid.innerHTML = html;
+        }
+
+        async function showAlbum(albumId) {
+            const album = albums.find(a => a.id === albumId);
+            if (!album) return;
+
+            // camelCase: getReviewsByAlbum, аргумент albumId, поля userLogin, rating, text, date
+            const reviewsQuery = `query { getReviewsByAlbum(albumId: ${albumId}) { id userLogin rating text date } }`;
+            const result = await graphqlRequest(reviewsQuery);
+            const reviews = result?.getReviewsByAlbum || [];
+
+            let reviewsHtml = '';
+            if (reviews.length === 0) {
+                reviewsHtml = '<p>Нет отзывов. Будьте первым!</p>';
+            } else {
+                for (let i = 0; i < reviews.length; i++) {
+                    const r = reviews[i];
+                    reviewsHtml += `
+                        <div class="review-item">
+                            <strong>⭐ ${r.rating}/5</strong> — ${escapeHtml(r.userLogin || 'Пользователь')}<br>
+                            "${escapeHtml(r.text)}"<br>
+                            <small>${r.date ? new Date(r.date).toLocaleDateString() : ''}</small>
+                        </div>
+                    `;
+                }
+            }
+
+            const modalContent = `
+                <h2>${escapeHtml(album.name)}</h2>
+                <p><strong>Исполнитель:</strong> ${escapeHtml(album.artist)}</p>
+                <p><strong>Жанр:</strong> ${album.genre || 'Не указан'}</p>
+                <p><strong>Год:</strong> ${album.year || 'Не указан'}</p>
+                <p>${album.description || ''}</p>
+
+                <h3>📝 Отзывы</h3>
+                <div style="max-height:250px; overflow-y:auto">
+                    ${reviewsHtml}
+                </div>
+
+                <h3>✍️ Оставить отзыв</h3>
+                <select id="reviewRating">
+                    <option value="5">5 - Отлично</option>
+                    <option value="4">4 - Хорошо</option>
+                    <option value="3">3 - Средне</option>
+                    <option value="2">2 - Плохо</option>
+                    <option value="1">1 - Ужасно</option>
+                </select>
+                <textarea id="reviewText" placeholder="Ваш отзыв" rows="3"></textarea>
+                <button onclick="addReview(${albumId})" style="background:#28a745; width:100%">Отправить отзыв</button>
+                <button onclick="addToFavourites(${albumId})" style="width:100%; margin-top:10px">❤️ В избранное</button>
+            `;
+            document.getElementById('albumDetail').innerHTML = modalContent;
+            document.getElementById('albumModal').style.display = 'block';
+        }
+
+        async function addReview(albumId) {
+            const rating = parseInt(document.getElementById('reviewRating').value);
+            const text = document.getElementById('reviewText').value;
+            if (!text) { alert('Введите отзыв'); return; }
+
+            // camelCase: createReview, аргументы userLogin, albumId, rating, text
+            const query = `mutation { createReview(userLogin: "${currentUserLogin}", albumId: ${albumId}, rating: ${rating}, text: "${escapeHtml(text)}") }`;
+
+            try {
+                const result = await graphqlRequest(query);
+                if (result && result.createReview === true) {
+                    alert('Отзыв добавлен!');
+                    closeModal('albumModal');
+                    showAlbum(albumId);
+                } else {
+                    alert('Ошибка: отзыв не создан');
+                }
+            } catch (error) {
+                console.error('Ошибка:', error);
+                alert('Ошибка при добавлении отзыва');
+            }
+        }
+        async function addToFavourites(albumId) {
+            const query = `mutation { addToFavourites(userLogin: "${currentUserLogin}", albumId: ${albumId}) }`;
+            await graphqlRequest(query);
+            alert('Добавлено в избранное!');
+        }
+
+        async function removeFromFavourites(albumId) {
+            const query = `mutation { removeFromFavourites(userLogin: "${currentUserLogin}", albumId: ${albumId}) }`;
+            await graphqlRequest(query);
+            showFavourites();
+        }
+
+        async function showFavourites() {
+            if (!currentUserLogin) {
+                alert('Пользователь не вошёл');
+                return;
+            }
+            const query = `query { getFavouriteAlbums(userLogin: "${currentUserLogin}") }`;
+            const result = await graphqlRequest(query);
+            const favIds = result?.getFavouriteAlbums || [];
+            const favAlbums = albums.filter(a => favIds.includes(a.id));
+
+            let html = '<p>Нет любимых альбомов</p>';
+            if (favAlbums.length > 0) {
+                html = '';
+                for (let i = 0; i < favAlbums.length; i++) {
+                    const album = favAlbums[i];
+                    html += `
+                        <div class="favourite-item">
+                            <div onclick="showAlbum(${album.id}); closeModal('favouritesModal')" style="flex:1; cursor:pointer">
+                                <strong>${escapeHtml(album.name)}</strong><br>${escapeHtml(album.artist)}
+                            </div>
+                            <button class="delete-fav" onclick="removeFromFavourites(${album.id})">Удалить</button>
+                        </div>
+                    `;
+                }
+            }
+            document.getElementById('favouritesList').innerHTML = html;
+            document.getElementById('favouritesModal').style.display = 'block';
+        }
+
+        async function handleRegister() {
+            const login = document.getElementById('regLogin').value;
+            const password = document.getElementById('regPassword').value;
+            const email = document.getElementById('regEmail').value;
+            if (!login || !password || !email) {
+                document.getElementById('regError').innerText = 'Заполните все поля';
+                return;
+            }
+            const query = `mutation { register(login: "${login}", password: "${password}", email: "${email}") }`;
+            const result = await graphqlRequest(query);
+            if (result.register) {
+                closeModal('registerModal');
+                alert('Регистрация успешна! Теперь войдите');
+                showLogin();
+            } else {
+                document.getElementById('regError').innerText = 'Пользователь уже существует';
+            }
+        }
+
+        async function handleLogin() {
+            const login = document.getElementById('loginUsername').value;
+            const password = document.getElementById('loginPassword').value;
+
+            const query = `mutation { login(login: "${login}", password: "${password}") }`;
+
+            try {
+                const result = await graphqlRequest(query);
+                if (result.login) {
+                    currentUserLogin = login;
+                    closeModal('loginModal');
+                    document.getElementById('mainPage').style.display = 'block';
+                    loadAlbums();
+                } else {
+                    document.getElementById('loginError').innerHTML = 'Неверный логин или пароль. <a href="#" onclick="showRegister()">Зарегистрироваться?</a>';
+                }
+            } catch (error) {
+                document.getElementById('loginError').innerText = 'Ошибка входа';
+            }
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return str.replace(/[&<>]/g, function(m) {
+                if (m === '&') return '&amp;';
+                if (m === '<') return '&lt;';
+                if (m === '>') return '&gt;';
+                return m;
+            });
+        }
+
+        function showLogin() {
+            closeModal('registerModal');
+            document.getElementById('loginModal').style.display = 'block';
+            document.getElementById('loginError').innerHTML = '';
+            document.getElementById('loginUsername').value = '';
+            document.getElementById('loginPassword').value = '';
+        }
+
+        function showRegister() {
+            closeModal('loginModal');
+            document.getElementById('registerModal').style.display = 'block';
+            document.getElementById('regError').innerHTML = '';
+            document.getElementById('regLogin').value = '';
+            document.getElementById('regPassword').value = '';
+            document.getElementById('regEmail').value = '';
+        }
+
+        function closeModal(modalId) {
+            document.getElementById(modalId).style.display = 'none';
+        }
+
+        function logout() {
+            currentUserLogin = null;
+            document.getElementById('mainPage').style.display = 'none';
+            showLogin();
+        }
+
+        window.onload = () => { showLogin(); };
+    </script>
+</body>
+</html>
